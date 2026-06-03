@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI 人脸识别打卡系统</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="topbar">
+        <div>
+          <p class="eyebrow">Face Attendance</p>
+          <h1>AI 人脸识别打卡系统</h1>
+          <p class="subhead">浏览器端动态打卡原型，支持员工登记、识别打卡和本地记录管理。</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="clock-card">
+            <span>当前时间</span>
+            <strong id="liveClock">--:--:--</strong>
+          </div>
+          <div class="status-pill" id="modelStatus">模型未加载</div>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <div class="camera-panel">
+          <div class="camera-frame">
+            <video id="video" autoplay muted playsinline></video>
+            <canvas id="overlay"></canvas>
+            <div class="scan-line" aria-hidden="true"></div>
+            <div class="camera-empty" id="cameraEmpty">等待开启摄像头</div>
+          </div>
+          <div class="toolbar">
+            <button id="startCameraBtn" type="button">开启摄像头</button>
+            <button id="captureBtn" type="button" disabled>检测人脸</button>
+          </div>
+          <div class="message" id="message">请先加载模型并开启摄像头。</div>
+        </div>
+
+        <div class="control-panel">
+          <div class="tabs" role="tablist" aria-label="功能切换">
+            <button class="tab active" id="tabEnroll" type="button">员工登记</button>
+            <button class="tab" id="tabCheckin" type="button">人脸打卡</button>
+          </div>
+
+          <form class="form active" id="enrollForm">
+            <label>
+              员工编号
+              <input id="employeeId" type="text" placeholder="例如 E001" autocomplete="off" />
+            </label>
+            <label>
+              员工姓名
+              <input id="employeeName" type="text" placeholder="例如 张三" autocomplete="off" />
+            </label>
+            <button id="enrollBtn" type="submit" disabled>登记当前人脸</button>
+          </form>
+
+          <div class="form" id="checkinForm">
+            <button id="checkinBtn" type="button" disabled>识别并打卡</button>
+            <div class="match-card" id="matchCard">
+              <span>等待识别</span>
+              <strong>--</strong>
+            </div>
+          </div>
+
+          <div class="stats">
+            <div>
+              <span>已登记</span>
+              <strong id="employeeCount">0</strong>
+            </div>
+            <div>
+              <span>今日打卡</span>
+              <strong id="todayCount">0</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="data-grid">
+        <div class="list-panel">
+          <div class="section-head">
+            <div>
+              <h2>员工库</h2>
+              <p>按编号或姓名搜索</p>
+            </div>
+            <button id="clearEmployeesBtn" type="button">清空</button>
+          </div>
+          <input id="employeeSearch" class="list-filter" type="search" placeholder="搜索员工" />
+          <div id="employeeList" class="list"></div>
+        </div>
+
+        <div class="list-panel">
+          <div class="section-head">
+            <div>
+              <h2>打卡记录</h2>
+              <p>可筛选今日或全部记录</p>
+            </div>
+            <div class="section-actions">
+              <button id="exportRecordsBtn" type="button">导出</button>
+              <button id="clearRecordsBtn" type="button">清空</button>
+            </div>
+          </div>
+          <div class="segmented" aria-label="记录筛选">
+            <button class="active" id="filterTodayBtn" type="button">今日</button>
+            <button id="filterAllBtn" type="button">全部</button>
+          </div>
+          <div id="recordList" class="list"></div>
+        </div>
+      </section>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
