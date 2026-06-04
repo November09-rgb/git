@@ -11,6 +11,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from .cache import (
+    cache_employee_checkin,
+    clear_employee_cache,
+    list_frequent_employees,
+    redis_status,
+    remove_employee_cache,
+)
 from .database import get_connection, init_database, to_employee, to_record
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -18,7 +25,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 app = FastAPI(title="Face Attendance API")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
+    allow_origins=["http://127.0.0.1:8000", "http://localhost:8000", "http://127.0.0.1:8001"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -52,7 +59,7 @@ def health() -> dict[str, str]:
         cursor = connection.cursor()
         cursor.execute("SELECT 1")
         cursor.fetchone()
-    return {"status": "ok"}
+    return {"status": "ok", "mysql": "ok", "redis": redis_status()}
 
 
 @app.get("/api/employees")
@@ -103,7 +110,9 @@ def clear_employees() -> dict[str, int]:
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute("DELETE FROM employees")
-        return {"deleted": cursor.rowcount}
+        deleted = cursor.rowcount
+    clear_employee_cache()
+    return {"deleted": deleted}
 
 
 @app.delete("/api/employees/{employee_id}")
@@ -111,9 +120,11 @@ def delete_employee(employee_id: str) -> dict[str, int]:
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute("DELETE FROM employees WHERE employee_id = %s", (employee_id,))
-        if cursor.rowcount == 0:
+        deleted = cursor.rowcount
+        if deleted == 0:
             raise HTTPException(status_code=404, detail="员工不存在")
-        return {"deleted": cursor.rowcount}
+    remove_employee_cache(employee_id)
+    return {"deleted": deleted}
 
 
 @app.get("/api/records")
@@ -170,7 +181,10 @@ def create_record(payload: AttendanceCreate) -> dict:
             """,
             (record_id,),
         )
-        return to_record(cursor.fetchone())
+        record = to_record(cursor.fetchone())
+
+    cache_employee_checkin(record)
+    return record
 
 
 @app.delete("/api/records")
@@ -178,7 +192,9 @@ def clear_records() -> dict[str, int]:
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute("DELETE FROM attendance_records")
-        return {"deleted": cursor.rowcount}
+        deleted = cursor.rowcount
+    clear_employee_cache()
+    return {"deleted": deleted}
 
 
 @app.delete("/api/records/{record_id}")
@@ -189,6 +205,11 @@ def delete_record(record_id: str) -> dict[str, int]:
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail="打卡记录不存在")
         return {"deleted": cursor.rowcount}
+
+
+@app.get("/api/frequent-employees")
+def frequent_employees(limit: int = 10) -> list[dict]:
+    return list_frequent_employees(limit=limit)
 
 
 @app.get("/")
