@@ -1,12 +1,14 @@
 const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
 const FACE_MATCH_THRESHOLD = 0.48;
+const API_BASE = `${window.location.origin}/api`;
 
 const state = {
+  apiReady: false,
   modelsReady: false,
   cameraReady: false,
   recordFilter: "today",
-  employees: loadJson("face-attendance-employees", []),
-  records: loadJson("face-attendance-records", []),
+  employees: [],
+  records: [],
 };
 
 const elements = {
@@ -45,6 +47,7 @@ function boot() {
   bindEvents();
   startClock();
   render();
+  loadInitialData();
   loadModels();
 }
 
@@ -64,6 +67,30 @@ function bindEvents() {
   window.addEventListener("resize", resizeOverlay);
 }
 
+async function loadInitialData() {
+  try {
+    await apiGet("/health");
+    state.apiReady = true;
+    await refreshData();
+    setMessage("数据库服务已连接。请开启摄像头后登记员工或打卡。");
+  } catch (error) {
+    state.apiReady = false;
+    setMessage(`数据库服务连接失败：${error.message}`, "error");
+  } finally {
+    updateActionState();
+  }
+}
+
+async function refreshData() {
+  const [employees, records] = await Promise.all([
+    apiGet("/employees"),
+    apiGet(`/records?filter=${state.recordFilter}`),
+  ]);
+  state.employees = employees;
+  state.records = records;
+  render();
+}
+
 async function loadModels() {
   if (!window.faceapi) {
     setMessage("face-api 脚本未加载，请确认浏览器可以访问 CDN。", "error");
@@ -80,7 +107,6 @@ async function loadModels() {
     ]);
     state.modelsReady = true;
     setStatus("模型已就绪", "ready");
-    setMessage("模型已加载。请开启摄像头后登记员工或打卡。");
     updateActionState();
   } catch (error) {
     setStatus("模型加载失败", "error");
@@ -115,15 +141,15 @@ async function detectOnce() {
 
 async function enrollEmployee(event) {
   event.preventDefault();
-  const id = elements.employeeId.value.trim();
-  const name = elements.employeeName.value.trim();
+  const employeeId = elements.employeeId.value.trim();
+  const employeeName = elements.employeeName.value.trim();
 
-  if (!id || !name) {
+  if (!employeeId || !employeeName) {
     setMessage("请填写员工编号和姓名。", "error");
     return;
   }
 
-  if (state.employees.some((employee) => employee.id.toLowerCase() === id.toLowerCase())) {
+  if (state.employees.some((employee) => employee.employeeId.toLowerCase() === employeeId.toLowerCase())) {
     setMessage("这个员工编号已经登记过。", "error");
     return;
   }
@@ -131,17 +157,19 @@ async function enrollEmployee(event) {
   const detection = await getFaceDescriptor();
   if (!detection) return;
 
-  state.employees.unshift({
-    id,
-    name,
-    descriptor: Array.from(detection.descriptor),
-    createdAt: new Date().toISOString(),
-  });
-  saveJson("face-attendance-employees", state.employees);
-  elements.employeeId.value = "";
-  elements.employeeName.value = "";
-  setMessage(`${name} 已完成登记。`);
-  render();
+  try {
+    await apiPost("/employees", {
+      employeeId,
+      employeeName,
+      descriptor: Array.from(detection.descriptor),
+    });
+    elements.employeeId.value = "";
+    elements.employeeName.value = "";
+    await refreshData();
+    setMessage(`${employeeName} 已登记到 MySQL。`);
+  } catch (error) {
+    setMessage(`登记失败：${error.message}`, "error");
+  }
 }
 
 async function checkIn() {
@@ -160,22 +188,25 @@ async function checkIn() {
     return;
   }
 
-  const record = {
-    id: crypto.randomUUID(),
-    employeeId: result.employee.id,
-    employeeName: result.employee.name,
-    distance: Number(result.distance.toFixed(4)),
-    checkedAt: new Date().toISOString(),
-  };
-
-  state.records.unshift(record);
-  saveJson("face-attendance-records", state.records);
-  elements.matchCard.innerHTML = `<span>识别结果</span><strong>${escapeHtml(result.employee.name)}</strong>`;
-  setMessage(`${result.employee.name} 打卡成功，相似度距离 ${record.distance}。`);
-  render();
+  try {
+    const record = await apiPost("/records", {
+      employeeId: result.employee.employeeId,
+      distance: Number(result.distance.toFixed(4)),
+    });
+    await refreshData();
+    elements.matchCard.innerHTML = `<span>识别结果</span><strong>${escapeHtml(record.employeeName)}</strong>`;
+    setMessage(`${record.employeeName} 打卡成功，记录已写入 MySQL。`);
+  } catch (error) {
+    setMessage(`打卡失败：${error.message}`, "error");
+  }
 }
 
 async function getFaceDescriptor() {
+  if (!state.apiReady) {
+    setMessage("请先启动后端并连接 MySQL。", "error");
+    return null;
+  }
+
   if (!state.modelsReady || !state.cameraReady) {
     setMessage("请先加载模型并开启摄像头。", "error");
     return null;
@@ -244,11 +275,15 @@ function setMode(mode) {
   elements.checkinForm.classList.toggle("active", !enroll);
 }
 
-function setRecordFilter(filter) {
+async function setRecordFilter(filter) {
   state.recordFilter = filter;
   elements.filterTodayBtn.classList.toggle("active", filter === "today");
   elements.filterAllBtn.classList.toggle("active", filter === "all");
-  renderRecords();
+  if (state.apiReady) {
+    await refreshData();
+  } else {
+    renderRecords();
+  }
 }
 
 function render() {
@@ -262,7 +297,7 @@ function render() {
 function renderEmployees() {
   const query = elements.employeeSearch.value.trim().toLowerCase();
   const employees = state.employees.filter((employee) => {
-    const text = `${employee.id} ${employee.name}`.toLowerCase();
+    const text = `${employee.employeeId} ${employee.employeeName}`.toLowerCase();
     return text.includes(query);
   });
 
@@ -276,10 +311,10 @@ function renderEmployees() {
       (employee) => `
         <div class="item">
           <div>
-            <strong>${escapeHtml(employee.name)}</strong>
-            <span>${escapeHtml(employee.id)} · ${formatDate(employee.createdAt)}</span>
+            <strong>${escapeHtml(employee.employeeName)}</strong>
+            <span>${escapeHtml(employee.employeeId)} · ${formatDate(employee.createdAt)}</span>
           </div>
-          <button class="ghost-button" data-delete-employee="${escapeHtml(employee.id)}" type="button">删除</button>
+          <button class="ghost-button" data-delete-employee="${escapeHtml(employee.employeeId)}" type="button">删除</button>
         </div>
       `,
     )
@@ -291,15 +326,12 @@ function renderEmployees() {
 }
 
 function renderRecords() {
-  const filteredRecords =
-    state.recordFilter === "today" ? state.records.filter(isTodayRecord) : state.records;
-
-  if (filteredRecords.length === 0) {
+  if (state.records.length === 0) {
     elements.recordList.innerHTML = '<p class="empty-state">暂无打卡记录。</p>';
     return;
   }
 
-  elements.recordList.innerHTML = filteredRecords
+  elements.recordList.innerHTML = state.records
     .slice(0, 50)
     .map(
       (record) => `
@@ -319,36 +351,49 @@ function renderRecords() {
   });
 }
 
-function deleteEmployee(id) {
-  const employee = state.employees.find((item) => item.id === id);
-  if (!employee || !confirm(`确定删除 ${employee.name} 的人脸登记吗？`)) return;
-  state.employees = state.employees.filter((item) => item.id !== id);
-  saveJson("face-attendance-employees", state.employees);
-  setMessage(`${employee.name} 已从员工库删除。`);
-  render();
+async function deleteEmployee(employeeId) {
+  const employee = state.employees.find((item) => item.employeeId === employeeId);
+  if (!employee || !confirm(`确定删除 ${employee.employeeName} 的人脸登记吗？`)) return;
+
+  try {
+    await apiDelete(`/employees/${encodeURIComponent(employeeId)}`);
+    await refreshData();
+    setMessage(`${employee.employeeName} 已从 MySQL 删除。`);
+  } catch (error) {
+    setMessage(`删除失败：${error.message}`, "error");
+  }
 }
 
-function deleteRecord(id) {
-  state.records = state.records.filter((record) => record.id !== id);
-  saveJson("face-attendance-records", state.records);
-  setMessage("打卡记录已删除。");
-  render();
+async function deleteRecord(id) {
+  try {
+    await apiDelete(`/records/${encodeURIComponent(id)}`);
+    await refreshData();
+    setMessage("打卡记录已删除。");
+  } catch (error) {
+    setMessage(`删除失败：${error.message}`, "error");
+  }
 }
 
-function clearEmployees() {
-  if (!confirm("确定清空员工库吗？")) return;
-  state.employees = [];
-  saveJson("face-attendance-employees", state.employees);
-  render();
-  setMessage("员工库已清空。");
+async function clearEmployees() {
+  if (!confirm("确定清空员工库吗？这会同时删除相关打卡记录。")) return;
+  try {
+    await apiDelete("/employees");
+    await refreshData();
+    setMessage("员工库已清空。");
+  } catch (error) {
+    setMessage(`清空失败：${error.message}`, "error");
+  }
 }
 
-function clearRecords() {
+async function clearRecords() {
   if (!confirm("确定清空打卡记录吗？")) return;
-  state.records = [];
-  saveJson("face-attendance-records", state.records);
-  render();
-  setMessage("打卡记录已清空。");
+  try {
+    await apiDelete("/records");
+    await refreshData();
+    setMessage("打卡记录已清空。");
+  } catch (error) {
+    setMessage(`清空失败：${error.message}`, "error");
+  }
 }
 
 function exportRecords() {
@@ -376,7 +421,7 @@ function exportRecords() {
 }
 
 function updateActionState() {
-  const ready = state.modelsReady && state.cameraReady;
+  const ready = state.apiReady && state.modelsReady && state.cameraReady;
   elements.captureBtn.disabled = !ready;
   elements.enrollBtn.disabled = !ready;
   elements.checkinBtn.disabled = !ready;
@@ -426,16 +471,31 @@ function formatDate(value) {
   }).format(new Date(value));
 }
 
-function loadJson(key, fallback) {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
-  } catch {
-    return fallback;
-  }
+async function apiGet(path) {
+  return apiRequest(path);
 }
 
-function saveJson(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
+async function apiPost(path, body) {
+  return apiRequest(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function apiDelete(path) {
+  return apiRequest(path, { method: "DELETE" });
+}
+
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE}${path}`, options);
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.detail || data.message || `HTTP ${response.status}`);
+  }
+
+  return data;
 }
 
 function escapeHtml(value) {

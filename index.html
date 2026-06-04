@@ -12,7 +12,7 @@
         <div>
           <p class="eyebrow">Face Attendance</p>
           <h1>AI 人脸识别打卡系统</h1>
-          <p class="subhead">浏览器端动态打卡原型，支持员工登记、识别打卡和本地记录管理。</p>
+          <p class="subhead">浏览器端人脸采集，MySQL 持久化员工库和打卡记录。</p>
         </div>
         <div class="topbar-actions">
           <div class="clock-card">
@@ -35,7 +35,7 @@
             <button id="startCameraBtn" type="button">开启摄像头</button>
             <button id="captureBtn" type="button" disabled>检测人脸</button>
           </div>
-          <div class="message" id="message">请先加载模型并开启摄像头。</div>
+          <div class="message" id="message">正在连接数据库服务并加载模型。</div>
         </div>
 
         <div class="control-panel">
@@ -82,7 +82,7 @@
           <div class="section-head">
             <div>
               <h2>员工库</h2>
-              <p>按编号或姓名搜索</p>
+              <p>数据来自 MySQL</p>
             </div>
             <button id="clearEmployeesBtn" type="button">清空</button>
           </div>
